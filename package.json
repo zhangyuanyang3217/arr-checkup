@@ -1,1 +1,49 @@
-{"bin":{"arr-checkup":"bin/arr-checkup.js"},"description":"Read-only Sonarr/Radarr import & hardlink health check — why downloads won't import and why imports copy instead of hardlink, in plain English and Chinese. 只读体检 *arr 导入与硬链接，用人话告诉你为什么导入失败、为什么占双倍空间。","engines":{"node":">=18"},"exports":{".":"./src/check.js"},"files":["bin","src","examples","README.md","README.zh-CN.md","LICENSE"],"keywords":["sonarr","radarr","qbittorrent","hardlink","docker","docker-compose","homelab","self-hosted","nas","media-server"],"license":"MIT","main":"src/check.js","name":"arr-checkup","scripts":{"start":"node bin/arr-checkup.js","test":"node --test"},"type":"module","version":"0.1.0"}
+{
+  "bin": {
+    "arr-checkup": "bin/arr-checkup.js"
+  },
+  "description": "Read-only Sonarr/Radarr import & hardlink health check — why downloads won't import and why imports copy instead of hardlink, in plain English and Chinese. 只读体检 *arr 导入与硬链接，用人话告诉你为什么导入失败、为什么占双倍空间。",
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": "./src/check.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "examples",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "sonarr",
+    "radarr",
+    "qbittorrent",
+    "hardlink",
+    "docker",
+    "docker-compose",
+    "homelab",
+    "self-hosted",
+    "nas",
+    "media-server"
+  ],
+  "license": "MIT",
+  "main": "src/check.js",
+  "name": "arr-checkup",
+  "scripts": {
+    "start": "node bin/arr-checkup.js",
+    "test": "node --test"
+  },
+  "type": "module",
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhangyuanyang3217/arr-checkup.git"
+  },
+  "homepage": "https://github.com/zhangyuanyang3217/arr-checkup#readme",
+  "bugs": {
+    "url": "https://github.com/zhangyuanyang3217/arr-checkup/issues"
+  }
+}
