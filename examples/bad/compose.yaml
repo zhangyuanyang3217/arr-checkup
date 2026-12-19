@@ -1,0 +1,44 @@
+# A classic broken *arr stack: downloads and library as separate mounts
+# (no hardlinks), the same folder at different container paths (imports
+# can't find files), mismatched PUID/PGID, and a missing /config.
+# Run: arr-checkup examples/bad   (or --lang zh)
+services:
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    environment:
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - ./config/sonarr:/config
+      - ./tv:/tv
+      - ./anime:/anime
+    ports:
+      - "8989:8989"
+    restart: unless-stopped
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+    volumes:
+      - ./movies:/movies
+      - ./downloads:/completed
+    ports:
+      - "7878:7878"
+    restart: unless-stopped
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    environment:
+      - PUID=1001
+      - PGID=1001
+    volumes:
+      - ./config/qbittorrent:/config
+      - ./downloads:/downloads
+    ports:
+      - "8080:8080"
+    restart: unless-stopped

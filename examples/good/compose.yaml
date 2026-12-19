@@ -1,0 +1,43 @@
+# The TRaSH-Guides layout: ONE /data mount in every container, with
+# torrents/ and media (tv/, movies/) inside it. Identical paths everywhere,
+# same PUID/PGID, /config persisted. Hardlinks just work.
+# Run: arr-checkup examples/good   (or --lang zh)
+services:
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:4.0.15
+    container_name: sonarr
+    environment:
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - ./config/sonarr:/config
+      - ./data:/data
+    ports:
+      - "8989:8989"
+    restart: unless-stopped
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:5.26.2
+    container_name: radarr
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+    volumes:
+      - ./config/radarr:/config
+      - ./data:/data
+    ports:
+      - "7878:7878"
+    restart: unless-stopped
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:5.1.2
+    container_name: qbittorrent
+    environment:
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - ./config/qbittorrent:/config
+      - ./data:/data
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
