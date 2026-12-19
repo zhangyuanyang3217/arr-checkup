@@ -10,7 +10,8 @@ import { analyzeApis, configFromEnv, mergeConfig } from "../src/api.js";
 import { renderText, renderJson } from "../src/report.js";
 import { messages, pickLang, format } from "../src/i18n.js";
 
-const VERSION = "0.1.0";
+import { createRequire } from "node:module";
+const VERSION = createRequire(import.meta.url)("../package.json").version;
 const COMPOSE_NAMES = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 
 function parseArgs(argv) {
@@ -22,6 +23,7 @@ function parseArgs(argv) {
     api: true,
     fsCheck: true,
     strict: false,
+    explain: false,
     color: true,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -33,6 +35,7 @@ function parseArgs(argv) {
       case "--no-api": opts.api = false; break;
       case "--no-fs-check": opts.fsCheck = false; break;
       case "--strict": opts.strict = true; break;
+      case "--explain": opts.explain = true; break;
       case "--no-color": opts.color = false; break;
       case "-h": case "--help": opts.help = true; break;
       case "-v": case "--version": opts.version = true; break;
@@ -124,7 +127,15 @@ async function main() {
     }
   }
 
-  const report = { file, findings, serviceCount: result.services.length, queried };
+  const report = {
+    file,
+    findings,
+    serviceCount: result.services.length,
+    queried,
+    services: result.services,
+    layout: result.layout,
+    explain: opts.explain,
+  };
   console.log(opts.json ? renderJson(report, lang) : renderText(report, lang, { color: opts.color && process.stdout.isTTY }));
 
   const counts = summarize(findings);

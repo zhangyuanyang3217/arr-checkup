@@ -129,12 +129,33 @@ function resolveHost(host, baseDir) {
   return null; // named volume
 }
 
+// Sonarr/Radarr Remote Path Mapping values are conventionally written with
+// a trailing slash; suggestions are copy-paste ready, so normalize to that.
+export function withSlash(p) {
+  return p && p.endsWith("/") ? p : `${p}/`;
+}
+
+export function mappingSuggestion(host, remotePath, localPath) {
+  return {
+    kind: "remote-path-mapping",
+    host,
+    remotePath: withSlash(remotePath),
+    localPath: withSlash(localPath),
+  };
+}
+
 export function analyze({ composeText, baseDir = ".", fsCheck = true, statFn = null }) {
   const compose = parseYaml(composeText);
   const services = modelFromCompose(compose);
   const findings = [];
-  const add = (severity, rule, service, params = {}) =>
-    findings.push({ severity, rule, service: service ?? null, params });
+  const add = (severity, rule, service, params = {}, suggestion = null) =>
+    findings.push({
+      severity,
+      rule,
+      service: service ?? null,
+      params,
+      ...(suggestion ? { suggestion } : {}),
+    });
 
   const arrs = services.filter((s) => s.kind === "arr");
   const downloaders = services.filter((s) => s.kind === "downloader");
@@ -142,7 +163,7 @@ export function analyze({ composeText, baseDir = ".", fsCheck = true, statFn = n
 
   if (stack.length === 0) {
     add("error", "no-arr-services", null);
-    return { findings, services, arrs, downloaders };
+    return { findings, services, arrs, downloaders, layout: layoutScore({ arrs, downloaders }) };
   }
   if (arrs.length > 0 && downloaders.length === 0) {
     add("info", "no-download-client", arrs[0].name, { service: arrs[0].name });
@@ -199,17 +220,31 @@ export function analyze({ composeText, baseDir = ".", fsCheck = true, statFn = n
       const mounts = dataMounts(svc);
       const sameHost = mounts.find((m) => m.host && dm.host && m.host === dm.host);
       if (sameHost && sameHost.target !== dm.target) {
-        add("warning", "path-mismatch", svc.name, {
-          service: svc.name,
-          hostPath: dm.host,
-          downloadPath: dm.target,
-          arrPath: sameHost.target,
-        });
+        add(
+          "warning",
+          "path-mismatch",
+          svc.name,
+          {
+            service: svc.name,
+            hostPath: dm.host,
+            downloadPath: dm.target,
+            arrPath: sameHost.target,
+          },
+          mappingSuggestion(dl.name, dm.target, sameHost.target),
+        );
       } else if (!coveredByMounts(dm.target, mounts)) {
-        add("error", "download-path-invisible", svc.name, {
-          service: svc.name,
-          downloadPath: dm.target,
-        });
+        add(
+          "error",
+          "download-path-invisible",
+          svc.name,
+          {
+            service: svc.name,
+            downloadPath: dm.target,
+          },
+          dm.host
+            ? { kind: "mount", service: svc.name, hostPath: dm.host, containerPath: dm.target }
+            : null,
+        );
       }
     }
 
@@ -238,7 +273,57 @@ export function analyze({ composeText, baseDir = ".", fsCheck = true, statFn = n
     }
   }
 
-  return { findings, services, arrs, downloaders };
+  return { findings, services, arrs, downloaders, layout: layoutScore({ arrs, downloaders }) };
+}
+
+// TRaSH-layout score, 0-100. Criteria mirror the checks above so the score
+// never disagrees with the findings: aligned download paths (30), one data
+// mount per *arr so hardlinks work (30), /config persisted (15), consistent
+// PUID/PGID (15), a download client present to cross-check (10).
+export function layoutScore({ arrs = [], downloaders = [] } = {}) {
+  const stack = [...arrs, ...downloaders];
+  const criteria = [];
+  const addCriterion = (id, max, fraction) => {
+    const points = Math.round(max * Math.max(0, Math.min(1, fraction)));
+    criteria.push({ id, points, max, ok: points === max });
+  };
+
+  let aligned = 0;
+  let pairs = 0;
+  for (const dl of downloaders) {
+    const dm = downloadMount(dl);
+    if (!dm) continue;
+    for (const svc of arrs) {
+      pairs++;
+      const mounts = dataMounts(svc);
+      const sameHost = mounts.find((m) => m.host && dm.host && m.host === dm.host);
+      if (sameHost ? sameHost.target === dm.target : coveredByMounts(dm.target, mounts)) aligned++;
+    }
+  }
+  addCriterion("aligned-paths", 30, pairs ? aligned / pairs : 0);
+  addCriterion(
+    "single-mount",
+    30,
+    arrs.length ? arrs.filter((s) => dataMounts(s).length === 1).length / arrs.length : 0,
+  );
+  addCriterion(
+    "config-mounted",
+    15,
+    stack.length
+      ? stack.filter((s) => s.mounts.some((m) => CONFIG_TARGETS.has(m.target))).length / stack.length
+      : 0,
+  );
+  const withIds = stack.filter((s) => s.puid !== null && s.pgid !== null);
+  const consistent =
+    stack.length > 0 &&
+    withIds.length === stack.length &&
+    new Set(withIds.map((s) => `${s.puid}:${s.pgid}`)).size === 1;
+  addCriterion("puid-consistent", 15, consistent ? 1 : withIds.length / Math.max(1, stack.length) / 2);
+  addCriterion("download-client", 10, downloaders.length ? 1 : 0);
+
+  const score = criteria.reduce((sum, c) => sum + c.points, 0);
+  const grade = score >= 90 ? "A" : score >= 75 ? "B" : score >= 55 ? "C" : score >= 35 ? "D" : "F";
+  return { score, grade, criteria };
 }
 
 export function summarize(findings) {

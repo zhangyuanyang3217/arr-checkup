@@ -239,3 +239,204 @@ test("reports render in English and Chinese, JSON is parseable", () => {
   assert.ok(json.summary.errors >= 1);
   assert.ok(json.findings.every((f) => f.message && f.fix));
 });
+
+// --- v0.2.0 -----------------------------------------------------------------
+
+test("yaml anchors, aliases and merge keys resolve (x- extensions)", () => {
+  const doc = parseYaml(`
+x-common: &common
+  image: linuxserver/sonarr
+  environment: &env
+    - PUID=1000
+    - PGID=1000
+  volumes: &vols
+    - ./config:/config
+    - ./data:/data
+x-extra: &extra
+  restart: unless-stopped
+  image: should-not-win
+services:
+  sonarr:
+    <<: [*common, *extra]
+    container_name: sonarr
+  radarr:
+    <<: *common
+    image: linuxserver/radarr
+    environment: *env
+    volumes: *vols
+`);
+  assert.equal(doc.services.sonarr.image, "linuxserver/sonarr"); // earlier merge wins
+  assert.equal(doc.services.sonarr.restart, "unless-stopped");
+  assert.equal(doc.services.radarr.image, "linuxserver/radarr"); // explicit wins
+  assert.deepEqual(doc.services.radarr.environment, ["PUID=1000", "PGID=1000"]);
+  assert.deepEqual(doc.services.radarr.volumes, ["./config:/config", "./data:/data"]);
+  const r = analyze({
+    composeText: `
+x-common: &common
+  environment: [PUID=1000, PGID=1000]
+  volumes: ['./config:/config', './data:/data']
+services:
+  sonarr:
+    <<: *common
+    image: linuxserver/sonarr
+  qbittorrent:
+    <<: *common
+    image: linuxserver/qbittorrent
+`,
+    fsCheck: false,
+  });
+  assert.equal(r.findings.filter((f) => f.severity !== "info").length, 0, JSON.stringify(r.findings));
+});
+
+test("path-mismatch carries a copy-paste Remote Path Mapping suggestion", () => {
+  const text = readFileSync(path.join(root, "examples/bad/compose.yaml"), "utf8");
+  const r = analyze({ composeText: text, baseDir: path.join(root, "examples/bad") });
+  const mismatch = r.findings.find((f) => f.rule === "path-mismatch");
+  assert.deepEqual(mismatch.suggestion, {
+    kind: "remote-path-mapping",
+    host: "qbittorrent",
+    remotePath: "/downloads/",
+    localPath: "/completed/",
+  });
+  const invisible = r.findings.find((f) => f.rule === "download-path-invisible");
+  assert.deepEqual(invisible.suggestion, {
+    kind: "mount",
+    service: "sonarr",
+    hostPath: "./downloads",
+    containerPath: "/downloads",
+  });
+  const rendered = renderText(
+    { file: "compose.yaml", findings: r.findings, serviceCount: 3 },
+    "en",
+    { color: false },
+  );
+  assert.match(rendered, /Remote Path: \/downloads\//);
+  assert.match(rendered, /Local Path:\s+\/completed\//);
+});
+
+test("layout score: good example is 100/A, bad example fails", () => {
+  const good = analyze({
+    composeText: readFileSync(path.join(root, "examples/good/compose.yaml"), "utf8"),
+    baseDir: path.join(root, "examples/good"),
+  });
+  assert.equal(good.layout.score, 100);
+  assert.equal(good.layout.grade, "A");
+  const bad = analyze({
+    composeText: readFileSync(path.join(root, "examples/bad/compose.yaml"), "utf8"),
+    baseDir: path.join(root, "examples/bad"),
+  });
+  assert.ok(bad.layout.score < 35, `score ${bad.layout.score}`);
+  assert.equal(bad.layout.grade, "F");
+  const rendered = renderText(
+    {
+      file: "compose.yaml",
+      findings: bad.findings,
+      serviceCount: 3,
+      services: bad.services,
+      layout: bad.layout,
+      explain: true,
+    },
+    "zh",
+    { color: false },
+  );
+  assert.match(rendered, /布局评分/);
+  assert.match(rendered, /理想 TRaSH 布局/);
+  const json = JSON.parse(
+    renderJson({ file: "c", findings: bad.findings, serviceCount: 3, layout: bad.layout }, "en"),
+  );
+  assert.equal(json.layout.score, bad.layout.score);
+  assert.ok(json.findings.some((f) => f.suggestion?.kind === "remote-path-mapping"));
+});
+
+test("API checks: missing Remote Path Mapping suggests exact values (mock API)", async () => {
+  const text = `
+services:
+  sonarr:
+    image: linuxserver/sonarr
+    environment: [PUID=1000, PGID=1000]
+    volumes: ['./c:/config', './tv:/tv', './downloads:/completed']
+  qbittorrent:
+    image: linuxserver/qbittorrent
+    environment: [PUID=1000, PGID=1000]
+    volumes: ['./qc:/config', './downloads:/downloads']
+`;
+  const sonarr = await mockServer({
+    "/api/v3/rootfolder": [{ path: "/tv" }],
+    "/api/v3/remotepathmapping": [],
+    "/api/v3/downloadclient": [],
+  });
+  try {
+    const base = analyze({ composeText: text, fsCheck: false });
+    const r = await analyzeApis({
+      config: { sonarr: { url: sonarr.url, apiKey: "k" } },
+      arrs: base.arrs,
+      downloaders: base.downloaders,
+    });
+    const missing = r.findings.find((f) => f.rule === "remote-mapping-missing");
+    assert.deepEqual(missing.suggestion, {
+      kind: "remote-path-mapping",
+      host: "qbittorrent",
+      remotePath: "/downloads/",
+      localPath: "/completed/",
+    });
+  } finally {
+    sonarr.server.close();
+  }
+});
+
+test("SABnzbd API checks: complete dir outside + missing category (mock API)", async () => {
+  const text = `
+services:
+  sonarr:
+    image: linuxserver/sonarr
+    environment: [PUID=1000, PGID=1000]
+    volumes: ['./c:/config', './data:/data']
+  sabnzbd:
+    image: lscr.io/linuxserver/sabnzbd
+    environment: [PUID=1000, PGID=1000]
+    volumes: ['./sc:/config', './data:/data']
+`;
+  const sab = await mockServer({
+    "/api?mode=get_config&section=misc&output=json&apikey=sab-secret": {
+      config: { misc: { complete_dir: "/downloads/complete" } },
+    },
+    "/api?mode=get_config&section=categories&output=json&apikey=sab-secret": {
+      config: { categories: [{ name: "movies", dir: "movies" }] },
+    },
+  });
+  const sonarr = await mockServer({
+    "/api/v3/rootfolder": [{ path: "/data/tv" }],
+    "/api/v3/remotepathmapping": [],
+    "/api/v3/downloadclient": [
+      { implementation: "Sabnzbd", fields: [{ name: "category", value: "tv" }] },
+    ],
+  });
+  try {
+    const base = analyze({ composeText: text, fsCheck: false });
+    const r = await analyzeApis({
+      config: {
+        sonarr: { url: sonarr.url, apiKey: "k" },
+        sabnzbd: { url: sab.url, apiKey: "sab-secret" },
+      },
+      arrs: base.arrs,
+      downloaders: base.downloaders,
+    });
+    const got = r.findings.map((f) => f.rule);
+    assert.ok(got.includes("sabnzbd-complete-dir-outside"), got.join(","));
+    assert.ok(got.includes("sabnzbd-category-missing"), got.join(","));
+    assert.ok(r.queried.includes("SABnzbd"));
+    assert.ok(!JSON.stringify(r).includes("sab-secret"));
+  } finally {
+    sab.server.close();
+    sonarr.server.close();
+  }
+});
+
+test("configFromEnv reads SABnzbd url and key", () => {
+  const cfg = configFromEnv({
+    ARR_CHECKUP_SABNZBD_URL: "http://localhost:8080/",
+    ARR_CHECKUP_SABNZBD_API_KEY: "sab-key",
+  });
+  assert.equal(cfg.sabnzbd.url, "http://localhost:8080");
+  assert.equal(cfg.sabnzbd.apiKey, "sab-key");
+});

@@ -21,6 +21,26 @@ export const messages = {
     summary: "{errors} error(s), {warnings} warning(s), {infos} tip(s) across {services} service(s)",
     allGood: "No problems found. Imports and hardlinks should just work. 🎉",
     fixLabel: "Fix",
+    suggestionMapping: "Copy-paste Remote Path Mapping ({app} → Settings → Download Clients → Remote Path Mappings):",
+    suggestionRemove: "Delete this mapping: \"{remotePath}\" → \"{localPath}\"",
+    suggestionMount: "Copy-paste volume for \"{service}\":",
+    layoutTitle: "Layout score: {score}/100 ({grade})",
+    currentLayout: "Your layout now:",
+    idealLayout: "Ideal TRaSH layout:",
+    idealLines: [
+      "  one host folder, e.g. ./data, mounted as /data in EVERY container",
+      "  /data/torrents (or /data/usenet)  ← download client saves here",
+      "  /data/media/tv, /data/media/movies  ← Sonarr/Radarr root folders",
+      "  same container paths everywhere → no Remote Path Mapping needed",
+      "  same PUID/PGID everywhere, /config persisted per service",
+    ],
+    criteria: {
+      "aligned-paths": "download paths aligned across containers",
+      "single-mount": "one data mount per *arr (hardlinks possible)",
+      "config-mounted": "/config persisted",
+      "puid-consistent": "PUID/PGID consistent",
+      "download-client": "download client present to cross-check",
+    },
     severity: { error: "ERROR", warning: "WARN", info: "TIP" },
     fileNotFound:
       "No Compose file found in {dir}. Looked for compose.yaml, compose.yml, docker-compose.yaml, docker-compose.yml.",
@@ -34,6 +54,7 @@ Options:
   --config <path>   JSON config with API URLs/keys (default: ./arr-checkup.json if present)
   --no-api          Skip API checks even if URLs/keys are configured
   --no-fs-check     Skip checking whether host paths exist / share a filesystem
+  --explain         Show your current layout, the ideal TRaSH layout, and a layout score
   --strict          Exit non-zero on warnings too, not just errors
   --no-color        Disable colored output
   -h, --help        Show this help
@@ -43,6 +64,7 @@ API access (optional, read-only GET requests only) via environment variables:
   ARR_CHECKUP_SONARR_URL / ARR_CHECKUP_SONARR_API_KEY
   ARR_CHECKUP_RADARR_URL / ARR_CHECKUP_RADARR_API_KEY
   ARR_CHECKUP_QBITTORRENT_URL / ARR_CHECKUP_QBITTORRENT_USERNAME / ARR_CHECKUP_QBITTORRENT_PASSWORD
+  ARR_CHECKUP_SABNZBD_URL / ARR_CHECKUP_SABNZBD_API_KEY
 Keys are never printed and never leave your machine except to your own apps.
 
 Exit codes: 0 = no errors, 1 = errors found (or warnings with --strict), 2 = could not run.
@@ -112,6 +134,18 @@ Read-only: arr-checkup never modifies your files or your app configuration.`,
         "qBittorrent category \"{category}\" saves to \"{savePath}\", which is outside the download folder visible to \"{service}\" — {app} won't see those finished downloads.",
         "Point the category's save path under the shared mount (e.g. /data/torrents/{category}).",
       ],
+      "sabnzbd-complete-dir-outside": [
+        "SABnzbd's completed-download folder is \"{path}\", but \"{service}\" has no mount covering that path — {service} cannot see finished Usenet downloads, so imports will fail.",
+        "Mount the same host folder into \"{service}\" at the identical container path, or add the Remote Path Mapping below.",
+      ],
+      "sabnzbd-category-missing": [
+        "{app} sends downloads to SABnzbd category \"{category}\", but SABnzbd has no such category — downloads land in the default completed folder, which may not be where {app} looks.",
+        "Create the category \"{category}\" in SABnzbd (Config → Categories) with a folder under the shared download mount, or change the category in {app}'s download-client settings.",
+      ],
+      "sabnzbd-category-path-outside": [
+        "SABnzbd category \"{category}\" completes into \"{savePath}\", which is outside every volume mounted into \"{service}\" — {app} won't see those finished downloads.",
+        "Point the category folder under the shared mount (e.g. /data/usenet/{category}).",
+      ],
       "api-unreachable": [
         "Could not reach the {app} API at {url} ({detail}). API checks for {app} were skipped; Compose-only checks still ran.",
         "Check the URL/port and that the app is running. Your API key was not printed anywhere.",
@@ -133,6 +167,26 @@ Read-only: arr-checkup never modifies your files or your app configuration.`,
     summary: "{services} 个服务中共 {errors} 个错误、{warnings} 个警告、{infos} 个提示",
     allGood: "没发现问题，导入和硬链接应该都能正常工作。🎉",
     fixLabel: "修复",
+    suggestionMapping: "可直接照抄的远程路径映射（{app} → 设置 → 下载客户端 → 远程路径映射）：",
+    suggestionRemove: "删掉这条映射：「{remotePath}」→「{localPath}」",
+    suggestionMount: "可直接照抄的「{service}」volumes 一行：",
+    layoutTitle: "布局评分：{score}/100（{grade}）",
+    currentLayout: "你现在的布局：",
+    idealLayout: "理想 TRaSH 布局：",
+    idealLines: [
+      "  一个宿主机目录（例如 ./data），在每个容器里都挂成 /data",
+      "  /data/torrents（或 /data/usenet）← 下载器存到这里",
+      "  /data/media/tv、/data/media/movies ← Sonarr/Radarr 根目录",
+      "  所有容器路径一致 → 不需要远程路径映射",
+      "  PUID/PGID 全家桶一致，每个服务 /config 都持久化",
+    ],
+    criteria: {
+      "aligned-paths": "下载路径在各容器间对齐",
+      "single-mount": "每个 *arr 单一数据挂载（硬链接可行）",
+      "config-mounted": "/config 已持久化",
+      "puid-consistent": "PUID/PGID 一致",
+      "download-client": "有下载器可交叉核对",
+    },
     severity: { error: "错误", warning: "警告", info: "提示" },
     fileNotFound:
       "在 {dir} 没找到 Compose 文件。已查找 compose.yaml、compose.yml、docker-compose.yaml、docker-compose.yml。",
@@ -146,6 +200,7 @@ Read-only: arr-checkup never modifies your files or your app configuration.`,
   --config <路径>   含 API 地址/密钥的 JSON 配置（默认：./arr-checkup.json，如存在）
   --no-api          即使配置了 API 也不做 API 检查
   --no-fs-check     跳过宿主机路径存在性/同文件系统检查
+  --explain         显示当前布局、理想 TRaSH 布局对照和布局评分
   --strict          有警告时也以非零码退出
   --no-color        关闭颜色
   -h, --help        显示帮助
@@ -155,6 +210,7 @@ API 访问（可选，只发只读 GET 请求）通过环境变量配置：
   ARR_CHECKUP_SONARR_URL / ARR_CHECKUP_SONARR_API_KEY
   ARR_CHECKUP_RADARR_URL / ARR_CHECKUP_RADARR_API_KEY
   ARR_CHECKUP_QBITTORRENT_URL / ARR_CHECKUP_QBITTORRENT_USERNAME / ARR_CHECKUP_QBITTORRENT_PASSWORD
+  ARR_CHECKUP_SABNZBD_URL / ARR_CHECKUP_SABNZBD_API_KEY
 密钥绝不会被打印，也只会发往你自己的应用。
 
 退出码：0 = 无错误，1 = 有错误（或 --strict 时有警告），2 = 无法运行。
@@ -223,6 +279,18 @@ API 访问（可选，只发只读 GET 请求）通过环境变量配置：
       "category-path-outside": [
         "qBittorrent 分类「{category}」保存到「{savePath}」，它在「{service}」能看到的下载目录之外——{app} 看不见这些下好的文件。",
         "把分类保存路径指向共享挂载之下（例如 /data/torrents/{category}）。",
+      ],
+      "sabnzbd-complete-dir-outside": [
+        "SABnzbd 的完成下载目录是「{path}」，但「{service}」没有任何挂载覆盖这个路径——{service} 看不见下好的 Usenet 文件，导入会失败。",
+        "把同一个宿主机目录以完全相同的容器路径挂进「{service}」，或添加下面这条远程路径映射。",
+      ],
+      "sabnzbd-category-missing": [
+        "{app} 把下载发到 SABnzbd 的分类「{category}」，但 SABnzbd 里没有这个分类——文件会落到默认完成目录，可能不是 {app} 找文件的地方。",
+        "在 SABnzbd（配置 → 分类）里创建分类「{category}」并把目录设到共享下载挂载下，或改 {app} 下载客户端设置里的分类名。",
+      ],
+      "sabnzbd-category-path-outside": [
+        "SABnzbd 分类「{category}」完成到「{savePath}」，它在挂载进「{service}」的任何卷之外——{app} 看不见这些下好的文件。",
+        "把分类目录指向共享挂载之下（例如 /data/usenet/{category}）。",
       ],
       "api-unreachable": [
         "连不上 {url} 的 {app} API（{detail}）。已跳过 {app} 的 API 检查，Compose 静态检查照常完成。",

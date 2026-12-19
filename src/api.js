@@ -1,9 +1,9 @@
 // Optional read-only API checks. Only GET requests are ever sent, to the
-// user's own Sonarr/Radarr/qBittorrent. API keys come from the environment
-// or a local JSON config file, are sent only to that app, and are never
-// printed, logged, or included in findings.
+// user's own Sonarr/Radarr/qBittorrent/SABnzbd. API keys come from the
+// environment or a local JSON config file, are sent only to that app, and
+// are never printed, logged, or included in findings.
 
-import { coveredByMounts, dataMounts, downloadMount } from "./check.js";
+import { coveredByMounts, dataMounts, downloadMount, mappingSuggestion } from "./check.js";
 
 export function configFromEnv(env = process.env) {
   const cfg = {};
@@ -20,12 +20,19 @@ export function configFromEnv(env = process.env) {
       password: env.ARR_CHECKUP_QBITTORRENT_PASSWORD ?? null,
     };
   }
+  const sabUrl = env.ARR_CHECKUP_SABNZBD_URL;
+  if (sabUrl) {
+    cfg.sabnzbd = {
+      url: sabUrl.replace(/\/+$/, ""),
+      apiKey: env.ARR_CHECKUP_SABNZBD_API_KEY ?? null,
+    };
+  }
   return cfg;
 }
 
 export function mergeConfig(fileCfg, envCfg) {
   const out = {};
-  for (const app of ["sonarr", "radarr", "qbittorrent"]) {
+  for (const app of ["sonarr", "radarr", "qbittorrent", "sabnzbd"]) {
     const merged = { ...(fileCfg?.[app] ?? {}), ...(envCfg?.[app] ?? {}) };
     if (merged.url) {
       merged.url = String(merged.url).replace(/\/+$/, "");
@@ -67,8 +74,14 @@ function fieldMap(client) {
 export async function analyzeApis({ config, arrs, downloaders, fetchFn = fetch }) {
   const findings = [];
   const queried = [];
-  const add = (severity, rule, service, params = {}) =>
-    findings.push({ severity, rule, service: service ?? null, params });
+  const add = (severity, rule, service, params = {}, suggestion = null) =>
+    findings.push({
+      severity,
+      rule,
+      service: service ?? null,
+      params,
+      ...(suggestion ? { suggestion } : {}),
+    });
 
   // qBittorrent first: *arr category checks need its category list.
   let qbitCategories = null;
@@ -90,6 +103,57 @@ export async function analyzeApis({ config, arrs, downloaders, fetchFn = fetch }
       queried.push("qBittorrent");
     } catch (err) {
       apiErrorFinding(add, "qBittorrent", url, err);
+    }
+  }
+
+  // SABnzbd: completed-download folder + categories. The API key travels
+  // in the query string (that's SABnzbd's API design); error findings only
+  // ever carry the base URL, never the key.
+  let sabnzbd = null;
+  if (config.sabnzbd) {
+    const { url, apiKey } = config.sabnzbd;
+    const sabGet = (section) => {
+      const params = new URLSearchParams({ mode: "get_config", section, output: "json" });
+      if (apiKey) params.set("apikey", apiKey);
+      return getJson(fetchFn, `${url}/api?${params.toString()}`);
+    };
+    try {
+      const misc = await sabGet("misc");
+      const cats = await sabGet("categories");
+      sabnzbd = {
+        completeDir: misc?.config?.misc?.complete_dir ?? null,
+        categories: new Map(
+          (cats?.config?.categories ?? []).map((c) => [c.name, c.dir ?? ""]),
+        ),
+      };
+      queried.push("SABnzbd");
+      const sabSvc = downloaders.find((s) => s.app === "sabnzbd") ?? null;
+      const sabDm = sabSvc ? downloadMount(sabSvc) : null;
+      if (sabnzbd.completeDir) {
+        for (const svc of arrs) {
+          const mounts = dataMounts(svc);
+          if (coveredByMounts(sabnzbd.completeDir, mounts)) continue;
+          const sameHost =
+            sabDm && mounts.find((m) => m.host && sabDm.host && m.host === sabDm.host);
+          const suggestion =
+            sameHost && sabnzbd.completeDir.startsWith(sabDm.target)
+              ? mappingSuggestion(
+                  sabSvc.name,
+                  sabnzbd.completeDir,
+                  sameHost.target + sabnzbd.completeDir.slice(sabDm.target.length),
+                )
+              : null;
+          add(
+            "warning",
+            "sabnzbd-complete-dir-outside",
+            svc.name,
+            { service: svc.name, path: sabnzbd.completeDir },
+            suggestion,
+          );
+        }
+      }
+    } catch (err) {
+      apiErrorFinding(add, "SABnzbd", url, err);
     }
   }
 
@@ -135,17 +199,31 @@ export async function analyzeApis({ config, arrs, downloaders, fetchFn = fetch }
 
     for (const mapping of mappings ?? []) {
       if (svc && mapping.localPath && !coveredByMounts(mapping.localPath, mounts)) {
-        add("error", "remote-mapping-local-not-mounted", svc.name, {
-          app: label,
-          service: svc.name,
-          local: mapping.localPath,
-        });
+        // Correct local path: same suffix under the mount that shares the
+        // download folder's host directory.
+        const suggestion =
+          dm && sameHost && mapping.remotePath?.startsWith(dm.target)
+            ? mappingSuggestion(
+                mapping.host || dl.name,
+                mapping.remotePath,
+                sameHost.target + mapping.remotePath.slice(dm.target.length),
+              )
+            : null;
+        add(
+          "error",
+          "remote-mapping-local-not-mounted",
+          svc.name,
+          { app: label, service: svc.name, local: mapping.localPath },
+          suggestion,
+        );
       } else if (pathsAligned) {
-        add("warning", "remote-mapping-unneeded", svc?.name ?? null, {
-          app: label,
-          remote: mapping.remotePath,
-          local: mapping.localPath,
-        });
+        add(
+          "warning",
+          "remote-mapping-unneeded",
+          svc?.name ?? null,
+          { app: label, remote: mapping.remotePath, local: mapping.localPath },
+          { kind: "remove-mapping", remotePath: mapping.remotePath, localPath: mapping.localPath },
+        );
       }
     }
     if (
@@ -155,12 +233,18 @@ export async function analyzeApis({ config, arrs, downloaders, fetchFn = fetch }
       sameHost.target !== dm.target &&
       !(mappings ?? []).some((m) => m.remotePath?.startsWith(dm.target))
     ) {
-      add("error", "remote-mapping-missing", svc.name, {
-        app: label,
-        service: svc.name,
-        downloadPath: dm.target,
-        arrPath: sameHost.target,
-      });
+      add(
+        "error",
+        "remote-mapping-missing",
+        svc.name,
+        {
+          app: label,
+          service: svc.name,
+          downloadPath: dm.target,
+          arrPath: sameHost.target,
+        },
+        mappingSuggestion(dl.name, dm.target, sameHost.target),
+      );
     }
 
     // Download-client category vs qBittorrent categories.
@@ -178,6 +262,36 @@ export async function analyzeApis({ config, arrs, downloaders, fetchFn = fetch }
             service: svc.name,
             category,
             savePath: cat.savePath,
+          });
+        }
+      }
+    }
+
+    // Download-client category vs SABnzbd categories.
+    if (sabnzbd) {
+      for (const client of clients ?? []) {
+        if (!/sabnzbd/i.test(client?.implementation ?? client?.name ?? "")) continue;
+        const fields = fieldMap(client);
+        const category = fields.category ?? fields.tvCategory ?? fields.movieCategory;
+        if (!category) continue;
+        if (!sabnzbd.categories.has(category)) {
+          add("warning", "sabnzbd-category-missing", svc?.name ?? null, { app: label, category });
+          continue;
+        }
+        const dir = sabnzbd.categories.get(category);
+        const resolved = !dir
+          ? sabnzbd.completeDir
+          : dir.startsWith("/")
+            ? dir
+            : sabnzbd.completeDir
+              ? `${sabnzbd.completeDir.replace(/\/+$/, "")}/${dir}`
+              : null;
+        if (svc && resolved && !coveredByMounts(resolved, mounts)) {
+          add("warning", "sabnzbd-category-path-outside", svc.name, {
+            app: label,
+            service: svc.name,
+            category,
+            savePath: resolved,
           });
         }
       }

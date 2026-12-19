@@ -1,0 +1,27 @@
+name: False positive / misjudged layout
+description: arr-checkup flagged a layout that actually works, or missed one that doesn't
+title: "[misjudged] "
+labels: [false-positive]
+body:
+  - type: textarea
+    id: finding
+    attributes:
+      label: The finding (or the problem it missed)
+      description: Paste the arr-checkup output, or describe the import/hardlink failure it should have caught.
+    validations:
+      required: true
+  - type: textarea
+    id: compose
+    attributes:
+      label: Minimal Compose snippet
+      description: The relevant services' volumes/environment (redact secrets and personal paths).
+      render: yaml
+    validations:
+      required: true
+  - type: textarea
+    id: reality
+    attributes:
+      label: What actually happens in your stack?
+      description: Do imports work? Do hardlinks work? Any Remote Path Mappings configured in Sonarr/Radarr?
+    validations:
+      required: true

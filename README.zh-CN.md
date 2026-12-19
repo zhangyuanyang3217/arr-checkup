@@ -1,5 +1,9 @@
 # 🩺 arr-checkup
 
+[![npm](https://img.shields.io/npm/v/arr-checkup.svg)](https://www.npmjs.com/package/arr-checkup)
+[![test](https://github.com/zhangyuanyang3217/arr-checkup/actions/workflows/test.yml/badge.svg)](https://github.com/zhangyuanyang3217/arr-checkup/actions/workflows/test.yml)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **给你的 Sonarr/Radarr 全家桶做个体检。** 它读取你的 `docker-compose.yaml`
 （可选地只读查询你自己应用的 API），用人话告诉你——每条问题都带修复建议——
 为什么下好的文件导入不了，为什么导入是整文件复制而不是硬链接。
@@ -17,6 +21,12 @@ qBittorrent 和 Sonarr 里挂成了不同的容器路径、下载和媒体库分
 - **中英双语。** `--lang zh` 输出中文报告，也可自动检测。
 - **适合 CI。** `--json` 输出，退出码有明确含义。
 - **零依赖。** Node.js 18+，无需安装任何东西。
+- **可照抄的修复。** 路径映射问题会直接给出要填的 Host / Remote Path /
+  Local Path 准确值，不用猜。
+- **`--explain` 布局评分。** 把你的挂载布局和理想 TRaSH 布局并排对照，
+  0–100 分。
+- **懂 anchors。** `x-common: &common` + `<<: *common` 的 Compose 文件能
+  正确解析。
 
 ## 快速开始
 
@@ -60,7 +70,7 @@ npx arr-checkup examples/good   # TRaSH Guides 推荐布局
 | 级别 | 检查内容 |
 | --- | --- |
 | ✖ 错误 | 下载路径在 Sonarr/Radarr 里完全不可见、根目录不在任何挂载之下（API）、远程路径映射指向未挂载的本地路径（API）、路径不一致却没有远程路径映射（API）、没找到 *arr 服务 |
-| ⚠ 警告 | 下载与媒体库分开挂载（硬链接不可能）、同一宿主机目录在两个容器里路径不同、下载与媒体位于不同文件系统、宿主机挂载路径不存在、全家桶 PUID/PGID 不一致、没有 /config 挂载、多余的远程路径映射（API）、qBittorrent 分类缺失或保存路径在共享目录之外（API） |
+| ⚠ 警告 | 下载与媒体库分开挂载（硬链接不可能）、同一宿主机目录在两个容器里路径不同、下载与媒体位于不同文件系统、宿主机挂载路径不存在、全家桶 PUID/PGID 不一致、没有 /config 挂载、多余的远程路径映射（API）、qBittorrent/SABnzbd 分类缺失或保存路径在共享目录之外（API）、SABnzbd 完成目录对 Sonarr/Radarr 不可见（API） |
 | ℹ 提示 | 单一 /data 挂载做对了、未设置 PUID/PGID、Compose 里没有下载器 |
 
 ## 可选 API 检查
@@ -76,6 +86,8 @@ export ARR_CHECKUP_RADARR_API_KEY=...
 export ARR_CHECKUP_QBITTORRENT_URL=http://localhost:8080
 export ARR_CHECKUP_QBITTORRENT_USERNAME=...  # 仅当 WebUI 开了认证
 export ARR_CHECKUP_QBITTORRENT_PASSWORD=...
+export ARR_CHECKUP_SABNZBD_URL=http://localhost:8080
+export ARR_CHECKUP_SABNZBD_API_KEY=...        # 配置 → 通用 → API 密钥
 npx arr-checkup
 ```
 
@@ -105,6 +117,7 @@ npx arr-checkup
   --config <路径>   含 API 地址/密钥的 JSON 配置
   --no-api          即使配置了 API 也不做 API 检查
   --no-fs-check     跳过宿主机路径存在性/同文件系统检查
+  --explain         当前布局与理想布局对照 + 布局评分（0-100）
   --strict          有警告时也以非零码退出
   --no-color        关闭颜色
   -h, --help        显示帮助
@@ -125,6 +138,7 @@ TRaSH 页面就是深入讲解。
 
 ## 参与贡献
 
+见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CHANGELOG.md](CHANGELOG.md)。
 欢迎 issue 和 PR，尤其是：
 
 - **被误判的真实布局**（附最小 Compose 片段；误报就是 bug）。

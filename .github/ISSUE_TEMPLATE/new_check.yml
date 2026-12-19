@@ -1,0 +1,27 @@
+name: New check request
+description: A layout mistake arr-checkup should catch
+title: "[check] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: mistake
+    attributes:
+      label: The mistake
+      description: What was configured wrong, and what failure did it cause (import error, copy instead of hardlink, data loss…)?
+    validations:
+      required: true
+  - type: textarea
+    id: compose
+    attributes:
+      label: Example Compose snippet
+      description: A minimal example of the broken layout (redact secrets and personal paths).
+      render: yaml
+    validations:
+      required: false
+  - type: textarea
+    id: detection
+    attributes:
+      label: How could arr-checkup detect it?
+      description: From the Compose file alone, or does it need an app's API? Which values would it compare?
+    validations:
+      required: false

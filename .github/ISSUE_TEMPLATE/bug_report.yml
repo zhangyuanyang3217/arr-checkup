@@ -1,0 +1,27 @@
+name: Bug report
+description: arr-checkup crashed, errored, or produced wrong output
+title: "[bug] "
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: The command you ran and the output you got (redact API keys and personal paths).
+    validations:
+      required: true
+  - type: textarea
+    id: compose
+    attributes:
+      label: Minimal Compose snippet
+      description: The smallest docker-compose.yaml that reproduces it.
+      render: yaml
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: "arr-checkup 0.2.0, Node 22, Sonarr 4.x (if API checks involved)"
+    validations:
+      required: true
